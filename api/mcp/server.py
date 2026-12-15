@@ -120,6 +120,10 @@ _minibase_client_mod = _cargar_vecino(
     "minibase_client.py", "ttrpg_mcp_minibase_client")
 _tools_minibase = _cargar_vecino(
     "tools_minibase.py", "ttrpg_mcp_tools_minibase")
+_tools_campaign = _cargar_vecino(
+    "tools_campaign.py", "ttrpg_mcp_tools_campaign")
+_tools_narration = _cargar_vecino(
+    "tools_narration.py", "ttrpg_mcp_tools_narration")
 run_tool = _audit.run_tool
 ReadToolError = _tools_read.ReadToolError
 from db import DB_PATH, engine
@@ -205,6 +209,17 @@ TOOL_SCOPES: dict[str, str] = {
     "get_minibase_status": "read",
     "link_mini": "write",
     "publish_table_state": "write",
+    # Campaña/sesión, narración y ambiencia (T7).
+    "create_campaign": "write",
+    "list_campaigns": "read",
+    "start_session": "write",
+    "end_session": "write",
+    "get_recap": "read",
+    "list_sessions": "read",
+    "narrate_scene": "read",
+    "npc_voice": "write",
+    "set_ambience": "write",
+    "get_ambience": "read",
 }
 
 
@@ -639,6 +654,121 @@ def publish_table_state(idempotency_key: str | None = None) -> dict:
         scope=TOOL_SCOPES["publish_table_state"])
 
 
+# ------------------------------------------- campaña/sesión y narración (T7)
+
+@mcp.tool(annotations=_ESCRITURA)
+def create_campaign(nombre: str, sistema: str = "", notas: str = "",
+                    idempotency_key: str | None = None) -> dict:
+    """Crea una campaña de la mesa (memoria local; el canon vive en MiniBase)."""
+    return run_tool(
+        "create_campaign",
+        {"nombre": nombre, "sistema": sistema, "notas": notas,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_campaign.create_campaign(
+            nombre, sistema=sistema, notas=notas),
+        scope=TOOL_SCOPES["create_campaign"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def list_campaigns() -> dict:
+    """Lista las campañas con su número de sesiones y sesiones abiertas."""
+    return run_tool(
+        "list_campaigns", {}, lambda: _tools_campaign.list_campaigns(),
+        scope=TOOL_SCOPES["list_campaigns"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def start_session(campaign_id: int, titulo: str = "",
+                  idempotency_key: str | None = None) -> dict:
+    """Abre la siguiente sesión de una campaña (número = máximo + 1)."""
+    return run_tool(
+        "start_session",
+        {"campaign_id": campaign_id, "titulo": titulo,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_campaign.start_session(campaign_id, titulo=titulo),
+        scope=TOOL_SCOPES["start_session"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def end_session(session_id: int, recap: str | None = None,
+                idempotency_key: str | None = None) -> dict:
+    """Cierra una sesión: guarda el recap dado o lo genera desde eventos/tiradas con citas."""
+    return run_tool(
+        "end_session",
+        {"session_id": session_id, "recap": recap,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_campaign.end_session(session_id, recap=recap),
+        scope=TOOL_SCOPES["end_session"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def get_recap(session_id: int) -> dict:
+    """Recap de la sesión (el guardado o generado al vuelo) con eventos y tiradas incluidos."""
+    return run_tool(
+        "get_recap", {"session_id": session_id},
+        lambda: _tools_campaign.get_recap(session_id),
+        scope=TOOL_SCOPES["get_recap"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def list_sessions(campaign_id: int) -> dict:
+    """Lista las sesiones de una campaña en orden de número."""
+    return run_tool(
+        "list_sessions", {"campaign_id": campaign_id},
+        lambda: _tools_campaign.list_sessions(campaign_id),
+        scope=TOOL_SCOPES["list_sessions"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def narrate_scene(scene_id: int | None = None, style: str = "suspense",
+                  audience: str = "dm", max_chars: int = 1200) -> dict:
+    """Narra una escena (por defecto la activa) con cues de ambiencia; respeta audiencia."""
+    return run_tool(
+        "narrate_scene",
+        {"scene_id": scene_id, "style": style, "audience": audience,
+         "max_chars": max_chars},
+        lambda: _tools_narration.narrate_scene(
+            scene_id=scene_id, style=style, audience=audience,
+            max_chars=max_chars),
+        scope=TOOL_SCOPES["narrate_scene"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def npc_voice(npc_id: int, situation: str = "",
+              idempotency_key: str | None = None) -> dict:
+    """Diálogo de un NPC con voz/tono (emite evento; TTS reservado, sin implementar)."""
+    return run_tool(
+        "npc_voice",
+        {"npc_id": npc_id, "situation": situation,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_narration.npc_voice(npc_id, situation=situation),
+        scope=TOOL_SCOPES["npc_voice"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def set_ambience(sound_id: int, scene_id: int | None = None,
+                 volume: float | None = None, loop: bool | None = None,
+                 idempotency_key: str | None = None) -> dict:
+    """Pone un sonido en la playlist de una escena (por defecto la activa)."""
+    return run_tool(
+        "set_ambience",
+        {"sound_id": sound_id, "scene_id": scene_id, "volume": volume,
+         "loop": loop, "idempotency_key": idempotency_key},
+        lambda: _tools_narration.set_ambience(
+            sound_id, scene_id=scene_id, volume=volume, loop=loop,
+            idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["set_ambience"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def get_ambience(scene_id: int | None = None) -> dict:
+    """Playlist y sonidos disponibles de una escena (por defecto la activa)."""
+    return run_tool(
+        "get_ambience", {"scene_id": scene_id},
+        lambda: _tools_narration.get_ambience(scene_id=scene_id),
+        scope=TOOL_SCOPES["get_ambience"])
+
+
 # --------------------------------------------------------- resources (T3)
 # Sin campos privados (notas fuera): ver la política en tools_read.py.
 
@@ -720,8 +850,8 @@ def session_recap(audience: str = "dm", budget_tokens: int = 4000) -> str:
             audience=audience, budget_tokens=budget_tokens)
 
 
-@mcp.prompt()
-def npc_voice(npc_id: int, situacion: str = "", audience: str = "dm") -> str:
+@mcp.prompt(name="npc_voice")
+def npc_voice_prompt(npc_id: int, situacion: str = "", audience: str = "dm") -> str:
     """Guion de diálogo para un NPC: voz, tono, frases, situación y límites."""
     with _errores_prompt():
         return _tools_read.build_npc_voice(
@@ -972,4 +1102,7 @@ __all__ = [
     "set_light", "play_sound", "set_hp", "add_dm_note", "generate_npc_text",
     "search_minis", "get_mini", "get_mini_dataset", "get_minibase_status",
     "link_mini", "publish_table_state",
+    "create_campaign", "list_campaigns", "start_session", "end_session",
+    "get_recap", "list_sessions", "narrate_scene", "npc_voice",
+    "set_ambience", "get_ambience",
 ]

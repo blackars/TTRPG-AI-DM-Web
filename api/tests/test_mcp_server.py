@@ -76,7 +76,9 @@ def test_tools_registradas_solo_lectura():
     escritura = {"roll_dice", "activate_scene", "add_token", "move_token",
                  "remove_token", "set_light", "play_sound", "set_hp",
                  "add_dm_note", "generate_npc_text",
-                 "link_mini", "publish_table_state"}
+                 "link_mini", "publish_table_state",
+                 "create_campaign", "start_session", "end_session",
+                 "npc_voice", "set_ambience"}
     for herramienta in por_nombre.values():
         assert herramienta.annotations is not None
         if herramienta.name in escritura:

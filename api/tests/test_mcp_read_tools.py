@@ -182,7 +182,9 @@ def test_ninguna_tool_readonly_escribe(client):
     escritura = {"roll_dice", "activate_scene", "add_token", "move_token",
                  "remove_token", "set_light", "play_sound", "set_hp",
                  "add_dm_note", "generate_npc_text",
-                 "link_mini", "publish_table_state"}
+                 "link_mini", "publish_table_state",
+                 "create_campaign", "start_session", "end_session",
+                 "npc_voice", "set_ambience"}
     for h in herramientas:
         assert h.annotations is not None, h.name
         if h.name in escritura:

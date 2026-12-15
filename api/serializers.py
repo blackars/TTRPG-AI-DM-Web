@@ -218,6 +218,7 @@ def dice_dict(d: DiceLog) -> dict:
 def scene_dict(s: Scene) -> dict:
     return {
         "id": s.id, "nombre": s.nombre, "descripcion": s.descripcion, "bg": s.bg,
+        "campaign_id": s.campaign_id, "session_id": s.session_id,
         "light": loads(s.light_json, {"color": "#f5b544", "opacity": 0.18}),
         "tokens": loads(s.tokens_json, []), "playlist": loads(s.playlist_json, []),
         "presentacion": presentacion_dict(loads(s.presentacion_json, {})),

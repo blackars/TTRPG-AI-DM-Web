@@ -39,16 +39,26 @@ def _migrar_escenas() -> None:
     `create_all` crea tablas que faltan, pero no altera tablas existentes. La
     presentación del mapa se incorporó después del MVP; esta migración es
     idempotente y deja las escenas antiguas con la presentación por defecto.
+    En T7 se añaden `campaign_id`/`session_id` (memoria de campaña/sesión).
     """
     inspector = inspect(engine)
     if "scenes" not in inspector.get_table_names():
         return
     columnas = {columna["name"] for columna in inspector.get_columns("scenes")}
-    if "presentacion_json" not in columnas:
-        with engine.begin() as conexion:
-            conexion.execute(
-                text("ALTER TABLE scenes ADD COLUMN presentacion_json TEXT NOT NULL DEFAULT '{}'")
-            )
+    # Migraciones aditivas idempotentes (sqlite): create_all no altera
+    # tablas existentes, así que cada columna nueva va con ADD COLUMN.
+    pendientes = {
+        "presentacion_json": "TEXT NOT NULL DEFAULT '{}'",
+        # T7: vínculo opcional escena -> campaña/sesión (memoria de mesa).
+        "campaign_id": "INTEGER",
+        "session_id": "INTEGER",
+    }
+    with engine.begin() as conexion:
+        for columna, definicion in pendientes.items():
+            if columna not in columnas:
+                conexion.execute(
+                    text(f"ALTER TABLE scenes ADD COLUMN {columna} {definicion}")
+                )
 
 
 def get_session():

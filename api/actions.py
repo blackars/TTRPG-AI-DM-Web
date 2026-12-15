@@ -129,7 +129,8 @@ def _h_activar_escena(session: Session, *, id: int | None = None,
 
 def _h_play_sound(session: Session, *, id: int | None = None,
                   sound_id: int | None = None, volume: float | None = None,
-                  loop: bool | None = None, **_kw) -> dict:
+                  loop: bool | None = None,
+                  scene_id: int | None = None, **_kw) -> dict:
     from modules.sounds import SonidoAccion, accion_sonido
 
     sid = sound_id if sound_id is not None else id
@@ -148,15 +149,19 @@ def _h_play_sound(session: Session, *, id: int | None = None,
         session.add(sonido)
         session.commit()
         session.refresh(sonido)
-    escena_activa = _escena_destino(session, None)
-    estado = accion_sonido(SonidoAccion(
+    escena_destino = _escena_destino(session, scene_id)
+    accion_sonido(SonidoAccion(
         action="asignar_escena", id=int(sid),
-        scene_id=int(escena_activa.id), activo=True), session)
-    activa = estado.get("escena_activa") or {}
+        scene_id=int(escena_destino.id), activo=True), session)
+    # Ojo: el estado del módulo devuelve la escena *activa*; la playlist
+    # que importa aquí es la de la escena destino (puede no ser la activa).
+    playlist = [int(i) for i in loads(escena_destino.playlist_json, [])
+                if isinstance(i, int)]
     return {
         "sound": sound_dict(sonido),
-        "playlist": list(activa.get("playlist") or []),
-        "escena_activa": {"id": activa.get("id"), "nombre": activa.get("nombre")},
+        "playlist": playlist,
+        "escena_activa": {"id": escena_destino.id,
+                          "nombre": escena_destino.nombre},
         "aviso": ("Sonido añadido a la playlist de la escena activa; la "
                   "reproducción en el navegador depende del frontend y "
                   "esta tool no la promete."),

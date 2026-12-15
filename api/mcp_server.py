@@ -71,6 +71,8 @@ tools_read = _impl._tools_read
 audit = _impl._audit
 tools_write = _impl._tools_write
 tools_minibase = _impl._tools_minibase
+tools_campaign = _impl._tools_campaign
+tools_narration = _impl._tools_narration
 minibase_client = _impl._minibase_client_mod
 run_tool = _impl.run_tool
 build_http_app = _impl.build_http_app
@@ -83,6 +85,9 @@ for _nombre in (
     "set_light", "play_sound", "set_hp", "add_dm_note", "generate_npc_text",
     "search_minis", "get_mini", "get_mini_dataset", "get_minibase_status",
     "link_mini", "publish_table_state",
+    "create_campaign", "list_campaigns", "start_session", "end_session",
+    "get_recap", "list_sessions", "narrate_scene", "npc_voice",
+    "set_ambience", "get_ambience",
 ):
     globals()[_nombre] = getattr(_impl, _nombre)
 

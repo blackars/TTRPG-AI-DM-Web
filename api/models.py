@@ -78,11 +78,40 @@ class Ruleset(SQLModel, table=True):
     ts: str = Field(default_factory=ahora)
 
 
+class Campaign(SQLModel, table=True):
+    """Campaña de la mesa (T7). Memoria mínima; el canon vive en MiniBase."""
+
+    __tablename__ = "campaigns"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    nombre: str
+    sistema: str = ""
+    notas: str = Field(default="", sa_column=Column(Text))
+    created_at: str = Field(default_factory=ahora)
+
+
+class CampaignSession(SQLModel, table=True):
+    """Sesión de una campaña: numerada, con recap editable y estado."""
+
+    __tablename__ = "campaign_sessions"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    campaign_id: int = Field(foreign_key="campaigns.id", index=True)
+    numero: int = 1
+    titulo: str = ""
+    fecha: str = ""
+    recap: str = Field(default="", sa_column=Column(Text))
+    estado: str = "abierta"  # abierta | cerrada
+    created_at: str = Field(default_factory=ahora)
+
+
 class Scene(SQLModel, table=True):
     __tablename__ = "scenes"
 
     id: Optional[int] = Field(default=None, primary_key=True)
     nombre: str
+    campaign_id: Optional[int] = Field(default=None, foreign_key="campaigns.id", index=True)
+    session_id: Optional[int] = Field(default=None, foreign_key="campaign_sessions.id", index=True)
     descripcion: str = Field(default="", sa_column=Column(Text))
     bg: str = "#101522"
     light_json: str = Field(default='{"color":"#f5b544","opacity":0.18}', sa_column=Column(Text))
