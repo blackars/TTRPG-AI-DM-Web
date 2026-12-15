@@ -112,6 +112,7 @@ def _cargar_vecino(nombre_archivo: str, nombre_privado: str):
 
 _tools_read = _cargar_vecino("tools_read.py", "ttrpg_mcp_tools_read")
 _audit = _cargar_vecino("audit.py", "ttrpg_mcp_audit")
+_tools_write = _cargar_vecino("tools_write.py", "ttrpg_mcp_tools_write")
 run_tool = _audit.run_tool
 ReadToolError = _tools_read.ReadToolError
 from db import DB_PATH, engine
@@ -130,6 +131,18 @@ _SOLO_LECTURA = ToolAnnotations(
     destructiveHint=False,
 )
 
+_ESCRITURA = ToolAnnotations(
+    readOnlyHint=False,
+    destructiveHint=False,
+    idempotentHint=True,
+)
+
+_ESCRITURA_DESTRUCTIVA = ToolAnnotations(
+    readOnlyHint=False,
+    destructiveHint=True,
+    idempotentHint=True,
+)
+
 mcp = FastMCP(
     "TTRPG-Assistant",
     instructions=(
@@ -138,8 +151,9 @@ mcp = FastMCP(
         "citas) y listados/fichas de personajes, NPCs, escenas, reglas, "
         "sonidos, partidas, eventos y biblioteca. Resources ttrpg://… con "
         "el mismo contenido en JSON. Por HTTP se requiere Bearer "
-        "(TTRPG_MCP_TOKEN) y scopes read/write según la tool. "
-        "Sin tools de escritura todavía."
+        "(TTRPG_MCP_TOKEN) y scopes read/write según la tool. Las "
+        "escrituras (scope write) aceptan idempotency_key; las "
+        "destructivas exigen confirm=true."
     ),
     log_level="INFO",
 )
@@ -166,6 +180,17 @@ TOOL_SCOPES: dict[str, str] = {
     "list_saves": "read",
     "get_events": "read",
     "search_library": "read",
+    # Escrituras (T5): todas exigen scope write en run_tool y en HTTP.
+    "roll_dice": "write",
+    "activate_scene": "write",
+    "add_token": "write",
+    "move_token": "write",
+    "remove_token": "write",
+    "set_light": "write",
+    "play_sound": "write",
+    "set_hp": "write",
+    "add_dm_note": "write",
+    "generate_npc_text": "write",
 }
 
 
@@ -379,6 +404,150 @@ def search_library(query: str, limit: int = 10) -> dict:
         "search_library", {"query": query, "limit": limit},
         lambda: _tools_read.search_library(query=query, limit=limit),
         scope=TOOL_SCOPES["search_library"])
+
+
+# ---------------------------------------------------- tools de escritura (T5)
+# Lógica en mcp/tools_write.py sobre api/actions.py (registro único
+# compartido con el asistente). Todas: scope write, auditoría e
+# idempotencia vía run_tool; devuelven estado actualizado + request_id.
+
+@mcp.tool(annotations=_ESCRITURA)
+def roll_dice(expr: str, reason: str = "", character: str = "",
+              idempotency_key: str | None = None) -> dict:
+    """Tira dados con el motor autoritativo (NdX±M) y devuelve tirada e historial."""
+    return run_tool(
+        "roll_dice",
+        {"expr": expr, "reason": reason, "character": character,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_write.roll_dice(
+            expr, reason=reason, character=character,
+            idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["roll_dice"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def activate_scene(scene_id: int, idempotency_key: str | None = None) -> dict:
+    """Activa una escena existente y devuelve la escena activa resultante."""
+    return run_tool(
+        "activate_scene",
+        {"scene_id": scene_id, "idempotency_key": idempotency_key},
+        lambda: _tools_write.activate_scene(
+            scene_id, idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["activate_scene"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def add_token(name: str, scene_id: int | None = None, emoji: str = "🔷",
+              x: int = 6, y: int = 4, character_id: int | None = None,
+              color: str | None = None,
+              idempotency_key: str | None = None) -> dict:
+    """Añade un token a una escena (por defecto la activa); x/y 0..200, ajustados a la rejilla."""
+    return run_tool(
+        "add_token",
+        {"name": name, "scene_id": scene_id, "emoji": emoji, "x": x, "y": y,
+         "character_id": character_id, "color": color,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_write.add_token(
+            name, scene_id=scene_id, emoji=emoji, x=x, y=y,
+            character_id=character_id, color=color,
+            idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["add_token"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def move_token(token_id: str, x: int, y: int, scene_id: int | None = None,
+               idempotency_key: str | None = None) -> dict:
+    """Mueve un token dentro de una escena; x/y 0..200, ajustados a la rejilla."""
+    return run_tool(
+        "move_token",
+        {"token_id": token_id, "x": x, "y": y, "scene_id": scene_id,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_write.move_token(
+            token_id, x, y, scene_id=scene_id,
+            idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["move_token"])
+
+
+@mcp.tool(annotations=_ESCRITURA_DESTRUCTIVA)
+def remove_token(token_id: str, scene_id: int | None = None,
+                 confirm: bool = False,
+                 idempotency_key: str | None = None) -> dict:
+    """Borra un token solo con confirm=true; sin confirmar devuelve el dry_run."""
+    return run_tool(
+        "remove_token",
+        {"token_id": token_id, "scene_id": scene_id, "confirm": confirm,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_write.remove_token(
+            token_id, scene_id=scene_id, confirm=confirm,
+            idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["remove_token"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def set_light(color: str | None = None, opacity: float | None = None,
+              scene_id: int | None = None,
+              idempotency_key: str | None = None) -> dict:
+    """Ajusta la luz ambiental de una escena (color #RRGGBB y/u opacity 0..1)."""
+    return run_tool(
+        "set_light",
+        {"color": color, "opacity": opacity, "scene_id": scene_id,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_write.set_light(
+            color=color, opacity=opacity, scene_id=scene_id,
+            idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["set_light"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def play_sound(sound_id: int, volume: float | None = None,
+               loop: bool | None = None,
+               idempotency_key: str | None = None) -> dict:
+    """Añade un sonido a la playlist de la escena activa (sin prometer reproducción en el navegador)."""
+    return run_tool(
+        "play_sound",
+        {"sound_id": sound_id, "volume": volume, "loop": loop,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_write.play_sound(
+            sound_id, volume=volume, loop=loop,
+            idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["play_sound"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def set_hp(character_id: int, hp: int,
+           idempotency_key: str | None = None) -> dict:
+    """Cambia los HP de un personaje/criatura con clamp 0..hp_max y emite evento."""
+    return run_tool(
+        "set_hp",
+        {"character_id": character_id, "hp": hp,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_write.set_hp(
+            character_id, hp, idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["set_hp"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def add_dm_note(text: str, idempotency_key: str | None = None) -> dict:
+    """Añade una línea al cuaderno de notas del DM (conserva las anteriores)."""
+    return run_tool(
+        "add_dm_note",
+        {"text": text, "idempotency_key": idempotency_key},
+        lambda: _tools_write.add_dm_note(
+            text, idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["add_dm_note"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def generate_npc_text(npc_id: int, situation: str = "",
+                      idempotency_key: str | None = None) -> dict:
+    """Genera el diálogo de un NPC respetando voz y tono (misma lógica que la API)."""
+    return run_tool(
+        "generate_npc_text",
+        {"npc_id": npc_id, "situation": situation,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_write.generate_npc_text(
+            npc_id, situation=situation, idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["generate_npc_text"])
 
 
 # --------------------------------------------------------- resources (T3)
@@ -710,4 +879,6 @@ __all__ = [
     "list_scenes", "get_scene", "get_active_scene", "get_rules",
     "list_sounds", "list_saves", "get_events", "search_library",
     "dm_system", "session_recap", "npc_voice", "scene_brief", "safety_tools",
+    "roll_dice", "activate_scene", "add_token", "move_token", "remove_token",
+    "set_light", "play_sound", "set_hp", "add_dm_note", "generate_npc_text",
 ]

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
+from actions import acciones_asistente
 from ai.llm import LLM
 from context import build_context
 from db import get_session
@@ -21,36 +22,9 @@ from utils import hash_contexto, loads
 router = APIRouter(tags=["asistente"])
 llm = LLM()
 
-ACCIONES_PERMITIDAS: dict[str, dict[str, Any]] = {
-    "tirar_dado": {
-        "descripcion": "Tira dados (NdX±M) en el motor autoritativo.",
-        "campos": {"expr": str, "razon": str, "personaje": str},
-    },
-    "activar_escena": {
-        "descripcion": "Activa una escena existente por id o nombre.",
-        "campos": {"id": int, "nombre": str},
-    },
-    "play_sound": {
-        "descripcion": "Reproduce un sonido de la biblioteca por id.",
-        "campos": {"id": int},
-    },
-    "anadir_item": {
-        "descripcion": "Añade un item real a una sección del inventario.",
-        "campos": {"section_id": int, "nombre": str, "qty": int, "icono": str},
-    },
-    "cambiar_hp": {
-        "descripcion": "Cambia los HP actuales de un personaje o criatura.",
-        "campos": {"character_id": int, "hp": int},
-    },
-    "crear_nota": {
-        "descripcion": "Añade una nota a las notas del DM.",
-        "campos": {"texto": str},
-    },
-    "redactar_npc": {
-        "descripcion": "Redacta un texto breve para un NPC existente.",
-        "campos": {"npc_id": int, "situacion": str},
-    },
-}
+# Whitelist derivada del registro único de acciones (api/actions.py, T5):
+# misma fuente que las tools MCP de escritura, sin drift posible.
+ACCIONES_PERMITIDAS: dict[str, dict[str, Any]] = acciones_asistente()
 
 
 class TurnoIn(BaseModel):

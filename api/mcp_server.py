@@ -69,6 +69,7 @@ get_context_pack = _impl.get_context_pack
 # vive en el módulo tools_read (accesible para tests como `mcp_server.tools_read`).
 tools_read = _impl._tools_read
 audit = _impl._audit
+tools_write = _impl._tools_write
 run_tool = _impl.run_tool
 build_http_app = _impl.build_http_app
 for _nombre in (
@@ -76,6 +77,8 @@ for _nombre in (
     "list_scenes", "get_scene", "get_active_scene", "get_rules",
     "list_sounds", "list_saves", "get_events", "search_library",
     "dm_system", "session_recap", "npc_voice", "scene_brief", "safety_tools",
+    "roll_dice", "activate_scene", "add_token", "move_token", "remove_token",
+    "set_light", "play_sound", "set_hp", "add_dm_note", "generate_npc_text",
 ):
     globals()[_nombre] = getattr(_impl, _nombre)
 

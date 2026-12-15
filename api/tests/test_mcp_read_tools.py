@@ -179,5 +179,13 @@ def test_errores_de_ids(client):
 
 def test_ninguna_tool_readonly_escribe(client):
     herramientas = __import__("asyncio").run(mcp_server.mcp.list_tools())
+    escritura = {"roll_dice", "activate_scene", "add_token", "move_token",
+                 "remove_token", "set_light", "play_sound", "set_hp",
+                 "add_dm_note", "generate_npc_text"}
     for h in herramientas:
-        assert h.annotations is not None and h.annotations.readOnlyHint is True, h.name
+        assert h.annotations is not None, h.name
+        if h.name in escritura:
+            assert h.annotations.readOnlyHint is False, h.name
+        else:
+            # Las de lectura (T2/T3) siguen siendo de solo lectura.
+            assert h.annotations.readOnlyHint is True, h.name

@@ -70,11 +70,18 @@ def test_get_context_pack_directo(client):
 def test_tools_registradas_solo_lectura():
     herramientas = asyncio.run(mcp_server.mcp.list_tools())
     por_nombre = {t.name: t for t in herramientas}
-    # T2 fijó health/get_context_pack; T3 añade las de lectura, todas readOnly.
+    # T2 fijó health/get_context_pack; T3 añade las de lectura (readOnly) y
+    # T5 las de escritura (readOnlyHint=False, scope write).
     assert {"health", "get_context_pack"} <= set(por_nombre)
+    escritura = {"roll_dice", "activate_scene", "add_token", "move_token",
+                 "remove_token", "set_light", "play_sound", "set_hp",
+                 "add_dm_note", "generate_npc_text"}
     for herramienta in por_nombre.values():
         assert herramienta.annotations is not None
-        assert herramienta.annotations.readOnlyHint is True
+        if herramienta.name in escritura:
+            assert herramienta.annotations.readOnlyHint is False
+        else:
+            assert herramienta.annotations.readOnlyHint is True
 
 
 def test_http_solo_loopback():

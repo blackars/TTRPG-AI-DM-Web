@@ -105,6 +105,8 @@ Servidor MCP real (SDK oficial `mcp==1.30.0`, verificado contra la API instalada
 
 Además (T3): **resources** JSON `ttrpg://context/current`, `scenes/active`, `scenes/{id}`, `characters/{id}`, `npcs/{id}`, `events/recent`, `saves/{id}` (resumen) y `library/{ficha_id}` — siempre sin notas, porque un resource no lleva audiencia privilegiada — y **prompts** `dm_system` (con el context pack incrustado según audiencia/presupuesto), `session_recap`, `npc_voice`, `scene_brief` y `safety_tools` (editables). Los errores esperados llegan como `ToolError`/`ResourceError` del SDK con envoltura `{"ok": false, "error": {"code": "not_found|invalid_input|forbidden|unavailable", "message": "…", "details": {...}}}` en español y sin trazas.
 
+**Escrituras (T5)**: `roll_dice`, `activate_scene`, `add_token`, `move_token`, `remove_token` (destructiva: sin `confirm=true` devuelve `dry_run`), `set_light`, `play_sound` (añade a la playlist de la escena activa; no promete reproducción en el navegador), `set_hp` (clamp 0..hp_max), `add_dm_note` y `generate_npc_text`. Todas exigen scope `write`, aceptan `idempotency_key`, devuelven el estado actualizado con `request_id` y emiten el evento de dominio. No hacen llamadas HTTP internas: reutilizan los handlers de los módulos con una `Session` propia a través del **registro único** `api/actions.py` (nombre, descripción, campos, scope, destructive, handler), del que también se deriva la whitelist `ACCIONES_PERMITIDAS` del asistente — misma fuente para IA y MCP, sin drift. `link_minibase_mini` queda registrado como hueco para T6 (aún no es tool: responde `unavailable`).
+
 ### Arranque stdio (defecto)
 
 ```powershell
@@ -227,7 +229,7 @@ cd web
 npm run build
 ```
 
-Resultado actual: **73 tests backend en verde** (contrato HTTP, context pack y servidor MCP: tools, resources, prompts, auth, auditoría e idempotencia) y build de Next.js sin errores.
+Resultado actual: **85 tests backend en verde** (contrato HTTP, context pack y servidor MCP: tools de lectura/escritura, resources, prompts, auth, auditoría e idempotencia) y build de Next.js sin errores.
 
 ## Estructura
 
