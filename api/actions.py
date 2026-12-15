@@ -12,8 +12,8 @@ traducen aquí a `AccionError(code, message, details)` con los códigos del
 contrato MCP (`invalid_input`, `not_found`, `forbidden`, `conflict`,
 `unavailable`); `mcp/tools_write.py` los convierte a `ReadToolError`.
 
-`link_minibase_mini` queda registrado como hueco para T6: aún no se
-expone como tool MCP y su handler responde `unavailable`.
+`link_minibase_mini` (T6) se expone como tool MCP `link_mini` y enlaza
+vía el servicio `importar_mini` de `modules/minibase.py`.
 """
 from __future__ import annotations
 
@@ -298,11 +298,41 @@ def _h_set_light(session: Session, *, scene_id: int | None = None,
             "scene": {"id": escena.id, "nombre": escena.nombre}}
 
 
-def _h_link_minibase_mini(session: Session, **_kw) -> dict:
-    raise AccionError(
-        "unavailable",
-        "link_minibase_mini se implementa en T6; todavía no disponible",
-        {"tool": "link_minibase_mini"})
+def _h_link_minibase_mini(session: Session, *, mini_id=None,
+                          destino: str = "token", scene_id: int | None = None,
+                          character_id: int | None = None,
+                          section_id: int | None = None,
+                          nombre: str | None = None,
+                          emoji: str | None = None,
+                          mini: dict | None = None, **_kw) -> dict:
+    """Enlaza una mini de MiniBase como token o item (T6, vía el servicio HTTP)."""
+    from modules.minibase import importar_mini, obtener_mini_para_enlace
+
+    if mini_id is None:
+        raise AccionError("invalid_input", "Falta mini_id",
+                          {"campo": "mini_id"})
+    if destino not in ("token", "item"):
+        raise AccionError(
+            "invalid_input", "destino debe ser 'token' o 'item'",
+            {"campo": "destino"})
+    payload = dict(mini or {})
+    if not payload:
+        # Best-effort: si MiniBase está configurado, rellenamos nombre/lore
+        # desde su ficha; si no responde, el enlace sigue con lo aportado.
+        payload = obtener_mini_para_enlace(mini_id)
+    if payload and payload.get("id") is None:
+        payload["id"] = mini_id
+    ref = importar_mini(
+        session, mini=payload, mini_id=mini_id, destino=destino,
+        character_id=character_id, section_id=section_id, nombre=nombre,
+        emoji=emoji, scene_id=scene_id)
+    return {
+        "enlace": ref,
+        "local_ref": ref,
+        "mini_id": mini_id,
+        "destino": destino,
+        "nombre": payload.get("nombre") or nombre or f"Mini {mini_id}",
+    }
 
 
 # ------------------------------------------------------------------ registro
@@ -376,8 +406,11 @@ REGISTRO: dict[str, Accion] = {
         _h_redactar_npc, mcp_tool="generate_npc_text"),
     "link_minibase_mini": Accion(
         "link_minibase_mini",
-        "Vincula un mini de MiniBase como token/item (pendiente, T6).",
-        {}, _h_link_minibase_mini, mcp_tool="link_minibase_mini"),
+        "Vincula un mini de MiniBase como token/item (tool MCP: link_mini).",
+        {"mini_id": str, "destino": str, "scene_id": int,
+         "character_id": int, "section_id": int, "nombre": str,
+         "emoji": str},
+        _h_link_minibase_mini, mcp_tool="link_mini"),
 }
 
 # Alias cómodo (mismo registro, para quien busque el nombre habitual).
@@ -400,9 +433,9 @@ def obtener_accion(nombre: str) -> Accion:
     return accion
 
 
-def ejecutar(nombre: str, session: Session, **kwargs: Any) -> dict:
+def ejecutar(nombre_accion: str, session: Session, **kwargs: Any) -> dict:
     """Ejecuta la acción registrada; traduce HTTPException a AccionError."""
-    accion = obtener_accion(nombre)
+    accion = obtener_accion(nombre_accion)
     try:
         return accion.handler(session, **kwargs)
     except HTTPException as exc:

@@ -181,7 +181,8 @@ def test_ninguna_tool_readonly_escribe(client):
     herramientas = __import__("asyncio").run(mcp_server.mcp.list_tools())
     escritura = {"roll_dice", "activate_scene", "add_token", "move_token",
                  "remove_token", "set_light", "play_sound", "set_hp",
-                 "add_dm_note", "generate_npc_text"}
+                 "add_dm_note", "generate_npc_text",
+                 "link_mini", "publish_table_state"}
     for h in herramientas:
         assert h.annotations is not None, h.name
         if h.name in escritura:

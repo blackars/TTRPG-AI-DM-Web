@@ -166,14 +166,25 @@ python api\mcp_server.py --http --host 127.0.0.1 --port 8101
 
 Núcleos incluidos: **d20**, **ventaja/desventaja**, **Mythic** (caos, sí/no, eventos) y **spawn** (`dX+Y`). Se activan por tarjeta, se explica la mezcla activa y se puede guardar como *ruleset* con nombre. La mezcla activa rige el dado y el prompt del asistente.
 
-## MiniBase (M9)
+## MiniBase (M9 + puente MCP T6)
 
-El adaptador vive en `api/modules/minibase.py` y el módulo en `web/src/modules/MiniBaseModule.tsx`.
+El adaptador HTTP vive en `api/modules/minibase.py`, el módulo web en `web/src/modules/MiniBaseModule.tsx` y el cliente compartido en `api/mcp/minibase_client.py` (REST; MiniBase aún no tiene servidor MCP, así que `MINIBASE_TRANSPORT=mcp` responde «no disponible todavía» en vez de asumir que existe).
 
-- Solo se activa si existen `MINIBASE_URL` y `MINIBASE_TOKEN`.
-- Es **read-only**: busca minis y las vincula como token o item con `external_key`; nunca escribe en MiniBase.
-- Si MiniBase no responde, la app sigue funcionando con datos locales y muestra el estado desconectado.
-- **No se enciende ni se modifica** el proyecto MiniBase desde este repositorio.
+Configuración en `api/.env`:
+
+```env
+MINIBASE_URL=http://127.0.0.1:8000
+MINIBASE_TOKEN=
+# MINIBASE_TIMEOUT=5
+# MINIBASE_TRANSPORT=rest
+```
+
+- **El token debe ser válido**: en el MiniBase actual (`MiniBase-Web`) las lecturas y escrituras de su API exigen un JWT de Supabase Auth del dueño de la colección; un token inventado devuelve `401`. El token solo se envía a `MINIBASE_URL` y nunca se loggea.
+- Solo se activa si existe `MINIBASE_URL`. Sin configurar, todo degrada: el adapter responde `configurado=false` y las tools MCP `search_minis`/`get_mini`/`get_mini_dataset`/`get_minibase_status` devuelven `configured=false`, sin excepción.
+- Tools MCP del puente: `search_minis` (normalizado al contrato estable del adapter), `get_mini` (ficha + lore + imágenes + IA, vía el endpoint `dataset` de MiniBase) y `get_mini_dataset` (dataset para visión/CV, con el embedding reducido a `embedding_presente`), `link_mini` (scope `write`: crea token/item local y el `MiniLink`, reutilizando el servicio `importar_mini` del adapter), `publish_table_state` (scope `write`) y `get_minibase_status` (configurado, enlaces, transporte y última comprobación).
+- Resiliencia del cliente: timeout configurable (defecto 5 s), un reintento ligero en GET, circuit breaker (3 fallos → 30 s de pausa) y caché de búsquedas de 30 s. Si MiniBase cae, las tools devuelven `{ok: false, configured: true, error}` y el servidor MCP sigue funcionando; el arranque nunca se bloquea por esta dependencia.
+- **Publicar estado es best-effort**: `publish_table_state` envía `{phase, grid_visible, tokens, escena}` de la escena activa a `POST /api/table/state` (alias legacy de MiniBase, que fusiona el estado; MiniBase persiste `table_state` por colección cuando Supabase está configurado y usa memoria en modo demo). Sin escena activa no se publica nada. No hay promesa de escritura bidireccional completa: esta integración lee/busca/enlaza en local y publica el tablero; no sincroniza cambios hechos en MiniBase de vuelta a las escenas de TTRPG de forma automática.
+- **No se enciende ni se modifica** el proyecto MiniBase desde este repositorio; su API REST es la integración disponible.
 
 ## Biblioteca TTRPG (M10)
 
@@ -229,7 +240,7 @@ cd web
 npm run build
 ```
 
-Resultado actual: **85 tests backend en verde** (contrato HTTP, context pack y servidor MCP: tools de lectura/escritura, resources, prompts, auth, auditoría e idempotencia) y build de Next.js sin errores.
+Resultado actual: **96 tests backend en verde** (contrato HTTP, context pack, servidor MCP: tools de lectura/escritura, resources, prompts, auth, auditoría, idempotencia y puente MiniBase) y build de Next.js sin errores.
 
 ## Estructura
 

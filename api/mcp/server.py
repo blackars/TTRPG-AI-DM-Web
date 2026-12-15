@@ -92,6 +92,9 @@ def _cargar_vecino(nombre_archivo: str, nombre_privado: str):
     import importlib
     import importlib.util
 
+    existente = sys.modules.get(nombre_privado)
+    if existente is not None:
+        return existente
     nombre_relativo = Path(nombre_archivo).stem
     if __package__:
         try:
@@ -113,6 +116,10 @@ def _cargar_vecino(nombre_archivo: str, nombre_privado: str):
 _tools_read = _cargar_vecino("tools_read.py", "ttrpg_mcp_tools_read")
 _audit = _cargar_vecino("audit.py", "ttrpg_mcp_audit")
 _tools_write = _cargar_vecino("tools_write.py", "ttrpg_mcp_tools_write")
+_minibase_client_mod = _cargar_vecino(
+    "minibase_client.py", "ttrpg_mcp_minibase_client")
+_tools_minibase = _cargar_vecino(
+    "tools_minibase.py", "ttrpg_mcp_tools_minibase")
 run_tool = _audit.run_tool
 ReadToolError = _tools_read.ReadToolError
 from db import DB_PATH, engine
@@ -191,6 +198,13 @@ TOOL_SCOPES: dict[str, str] = {
     "set_hp": "write",
     "add_dm_note": "write",
     "generate_npc_text": "write",
+    # Puente MiniBase (T6): lecturas read; enlazar/publicar, write.
+    "search_minis": "read",
+    "get_mini": "read",
+    "get_mini_dataset": "read",
+    "get_minibase_status": "read",
+    "link_mini": "write",
+    "publish_table_state": "write",
 }
 
 
@@ -550,6 +564,81 @@ def generate_npc_text(npc_id: int, situation: str = "",
         scope=TOOL_SCOPES["generate_npc_text"])
 
 
+# ------------------------------------------------------- puente MiniBase (T6)
+# Cliente en mcp/minibase_client.py (REST con fallback; el transporte MCP
+# de MiniBase aún no existe). Sin MiniBase, las lecturas devuelven
+# configured=false y el servidor sigue funcionando.
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def search_minis(query: str = "", limit: int = 12) -> dict:
+    """Busca miniaturas en MiniBase y devuelve resultados normalizados."""
+    return run_tool(
+        "search_minis", {"query": query, "limit": limit},
+        lambda: _tools_minibase.search_minis(query, limit=limit),
+        scope=TOOL_SCOPES["search_minis"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def get_mini(mini_id: str) -> dict:
+    """Ficha de una mini de MiniBase: lore, imágenes, IA, universo y facciones."""
+    return run_tool(
+        "get_mini", {"mini_id": mini_id},
+        lambda: _tools_minibase.get_mini(mini_id),
+        scope=TOOL_SCOPES["get_mini"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def get_mini_dataset(mini_id: str) -> dict:
+    """Dataset normalizado de una mini para visión/CV (sin el vector embedding)."""
+    return run_tool(
+        "get_mini_dataset", {"mini_id": mini_id},
+        lambda: _tools_minibase.get_mini_dataset(mini_id),
+        scope=TOOL_SCOPES["get_mini_dataset"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
+def get_minibase_status() -> dict:
+    """Estado del puente: configurado, transporte, enlaces y última comprobación."""
+    return run_tool(
+        "get_minibase_status", {},
+        lambda: _tools_minibase.get_minibase_status(),
+        scope=TOOL_SCOPES["get_minibase_status"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def link_mini(mini_id: str, destino: str = "token",
+              scene_id: int | None = None, character_id: int | None = None,
+              section_id: int | None = None, nombre: str | None = None,
+              emoji: str | None = None,
+              idempotency_key: str | None = None) -> dict:
+    """Enlaza una mini como token de una escena o item de inventario (crea MiniLink)."""
+    return run_tool(
+        "link_mini",
+        {"mini_id": mini_id, "destino": destino, "scene_id": scene_id,
+         "character_id": character_id, "section_id": section_id,
+         "nombre": nombre, "emoji": emoji,
+         "idempotency_key": idempotency_key},
+        lambda: _tools_minibase.link_mini(
+            mini_id, destino=destino, scene_id=scene_id,
+            character_id=character_id, section_id=section_id, nombre=nombre,
+            emoji=emoji, idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["link_mini"])
+
+
+@mcp.tool(annotations=_ESCRITURA)
+def publish_table_state(idempotency_key: str | None = None) -> dict:
+    """Publica el estado de la escena activa en MiniBase (best-effort).
+
+    Sin escena activa no publica nada. Si MiniBase no responde devuelve
+    ok=false sin romper el servidor MCP.
+    """
+    return run_tool(
+        "publish_table_state", {"idempotency_key": idempotency_key},
+        lambda: _tools_minibase.publish_table_state(
+            idempotency_key=idempotency_key),
+        scope=TOOL_SCOPES["publish_table_state"])
+
+
 # --------------------------------------------------------- resources (T3)
 # Sin campos privados (notas fuera): ver la política en tools_read.py.
 
@@ -881,4 +970,6 @@ __all__ = [
     "dm_system", "session_recap", "npc_voice", "scene_brief", "safety_tools",
     "roll_dice", "activate_scene", "add_token", "move_token", "remove_token",
     "set_light", "play_sound", "set_hp", "add_dm_note", "generate_npc_text",
+    "search_minis", "get_mini", "get_mini_dataset", "get_minibase_status",
+    "link_mini", "publish_table_state",
 ]

@@ -67,14 +67,14 @@ def test_registro_unico_y_asistente(client):
     assert ACCIONES_PERMITIDAS == actions.acciones_asistente()
     assert ACCIONES_PERMITIDAS["tirar_dado"]["campos"] == {
         "expr": str, "razon": str, "personaje": str}
-    # El hueco de T6 existe en el registro pero aún no es una tool MCP.
-    assert "link_minibase_mini" in actions.REGISTRO
+    # El hueco de T5 quedó implementado en T6 como tool MCP `link_mini`.
+    assert actions.REGISTRO["link_minibase_mini"].mcp_tool == "link_mini"
     nombres_tools = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
-    assert "link_minibase_mini" not in nombres_tools
+    assert "link_mini" in nombres_tools
     with Session(engine) as session:
         with pytest.raises(actions.AccionError) as excinfo:
             actions.ejecutar("link_minibase_mini", session)
-        assert excinfo.value.code == "unavailable"
+        assert excinfo.value.code == "invalid_input"
 
 
 def test_roll_dice_valido_e_invalido_y_evento(client):
