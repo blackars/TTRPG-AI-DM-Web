@@ -14,7 +14,7 @@ Mesa de rol digital con **módulos componibles**, pantallas persistidas y un **a
 Requisitos: Python 3.10, Node.js 22 y PowerShell.
 
 ```powershell
-cd "C:\Users\OSCAR\Desktop\G I T H U B R E P O S\TTRPG-Assistant"
+cd RUTA_A_TU_CLON_DEL_REPO
 
 # 1) Dependencias (solo la primera vez)
 python -m venv api\.venv
@@ -89,9 +89,17 @@ OPENAI_API_KEY=
 
 Cadena por defecto: `glm` (si hay `ZAI_KEY`) → `local` (Ollama) → `openai` (si hay clave) → `mock`. Si un proveedor falla o no está configurado, se salta sin bloquear la mesa.
 
-## Servidor MCP (T2–T4)
+## Servidor MCP (T2–T8)
 
-Servidor MCP real (SDK oficial `mcp==1.30.0`, verificado contra la API instalada: `FastMCP`, `mcp.run(transport=…)`, `streamable_http_app`) con tools de **solo lectura** (`readOnlyHint=True`, toda llamada pasa por el wrapper con scopes/auditoria de T4):
+> 📖 **Documentación completa:** [`docs/MCP.md`](docs/MCP.md) (arquitectura, tabla de las 40 tools con scopes, resources, prompts, variables, errores, troubleshooting) y ejemplo de cliente en [`docs/mcp.example.json`](docs/mcp.example.json). Arranque y verificación:
+>
+> ```powershell
+> cd api
+> .\.venv\Scripts\python mcp_server.py          # stdio (lo lanza tu cliente MCP)
+> .\.venv\Scripts\python scripts\mcp_smoke.py   # verificación sin claves (mock)
+> ```
+
+Servidor MCP real (SDK oficial `mcp==1.30.0`, verificado contra la API instalada: `FastMCP`, `mcp.run(transport=…)`, `streamable_http_app`) con tools de lectura y escritura —toda llamada pasa por el wrapper con scopes/auditoría de T4—. Un vistazo (el detalle completo, con parámetros y scopes, está en `docs/MCP.md`):
 
 | Tool | Qué hace |
 | --- | --- |
@@ -119,21 +127,9 @@ cd api; .\.venv\Scripts\python mcp_server.py
 
 > **Stdout contaminado = protocolo roto.** En stdio, stdout es el canal JSON-RPC (initialize, tools/list…): cualquier línea extra en stdout hace fallar el handshake del cliente. Por eso el servidor manda **todos** sus logs a stderr (`logging` con `StreamHandler(sys.stderr)`) y no usa `print()` en `api/mcp/`. Si un cliente no conecta, lo primero es comprobar que nada escribe en stdout al importar el servidor.
 
-Ejemplo de configuración para un cliente MCP (Claude Desktop, Cursor…); ajusta las rutas absolutas:
+Configuración para un cliente MCP (Claude Desktop, Cursor…): copia [`docs/mcp.example.json`](docs/mcp.example.json) y sustituye `RUTA_AL_REPO` por la ruta a este repo en tu máquina.
 
-```json
-{
-  "mcpServers": {
-    "ttrpg-assistant": {
-      "command": "C:\\Users\\OSCAR\\Desktop\\G I T H U B R E P O S\\TTRPG-Assistant\\api\\.venv\\Scripts\\python.exe",
-      "args": ["C:\\Users\\OSCAR\\Desktop\\G I T H U B R E P O S\\TTRPG-Assistant\\api\\mcp_server.py"],
-      "env": { "TTRPG_DB": "C:\\Users\\OSCAR\\Desktop\\G I T H U B R E P O S\\TTRPG-Assistant\\api\\data\\assistant.db" }
-    }
-  }
-}
-```
-
-Smoke manual sin cliente gráfico: `tests/test_mcp_server.py` levanta el servidor real por subprocess y hace `initialize` + `tools/list` + `tools/call` con un cliente del SDK (`cd api; .\.venv\Scripts\python -m pytest tests/test_mcp_server.py -q`). También puedes abrir el Inspector: `npx @modelcontextprotocol/inspector <python> api\mcp_server.py`.
+Smoke manual sin cliente gráfico: `.\.venv\Scripts\python scripts\mcp_smoke.py` (desde `api/`) arranca el servidor real por subprocess y hace `initialize` + `tools/list` + `tools/call` con el cliente oficial del SDK, sin red ni claves. También puedes abrir el Inspector: `npx @modelcontextprotocol/inspector <python> api\mcp_server.py` (detalle en `docs/MCP.md`).
 
 ### HTTP opcional (solo loopback, con Bearer)
 
@@ -156,6 +152,8 @@ python api\mcp_server.py --http --host 127.0.0.1 --port 8101
 - `api/mcp/` colisiona en nombre con el paquete del SDK `mcp`: el entrypoint `api/mcp_server.py` precarga el SDK antes de cargar `api/mcp/server.py` por ruta. Importa las funciones desde el entrypoint (`import mcp_server`), no asumas que `import mcp` es nuestro paquete.
 - El pin es `mcp==1.30.0` (Python ≥3.10): la línea 2.x renombra `FastMCP` a `MCPServer` y pide un Starlette incompatible con `fastapi==0.115.6` (por eso también `sse-starlette==1.8.2`). En 1.30.0 el constructor de `FastMCP` no acepta `version=`; la versión de la app la expone la tool `health`.
 - Si el cliente se queda esperando: revisa stderr del proceso (ahí van los logs `INFO ttrpg_mcp: …`), que el `command` apunte al venv con las dependencias instaladas (`pip install -r api/requirements.txt`) y que el puerto 8101 esté libre en modo HTTP.
+
+**Estado**: real y verificable —stdio/HTTP con Bearer, 40 tools, 8 resources, 5 prompts, auditoría/scopes/idempotencia, puente MiniBase y memoria de campaña/sesión con recap citado—. Todavía roadmap (no implementado, no se promete): TTS/STT, visión propia más allá del dataset de MiniBase, hardware y OAuth 2.1. Detalle y troubleshooting completos en [`docs/MCP.md`](docs/MCP.md).
 
 ## Dados
 
@@ -242,7 +240,7 @@ cd web
 npm run build
 ```
 
-Resultado actual: **109 tests backend en verde** (contrato HTTP, context pack, servidor MCP: tools de lectura/escritura, resources, prompts, auth, auditoría, idempotencia, puente MiniBase, campañas/recap y narración) y build de Next.js sin errores.
+Resultado actual: **112 tests backend en verde** (contrato HTTP, context pack, servidor MCP: tools de lectura/escritura, resources, prompts, auth, auditoría, idempotencia, puente MiniBase, campañas/recap, narración y documentación) y build de Next.js sin errores.
 
 ## Estructura
 

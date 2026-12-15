@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "ttrpg-assistant": {
+      "command": "RUTA_AL_REPO\\api\\.venv\\Scripts\\python.exe",
+      "args": [
+        "RUTA_AL_REPO\\api\\mcp_server.py"
+      ],
+      "env": {
+        "TTRPG_DB": "RUTA_AL_REPO\\api\\data\\assistant.db",
+        "DM_PROVIDER": "mock",
+        "MINIBASE_URL": "http://127.0.0.1:8000",
+        "MINIBASE_TOKEN": ""
+      }
+    }
+  }
+}
