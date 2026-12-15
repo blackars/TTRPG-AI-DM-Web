@@ -19,7 +19,13 @@ Notas de transporte e inicialización:
   salvo que ``TTRPG_MCP_SEED=1``. Se respeta ``TTRPG_DB`` (lo lee `db`).
   No se importa `main.py` de la API: nada de efectos laterales de FastAPI.
 - En stdio, stdout es el canal JSON-RPC: todo log va a stderr. Este módulo
-  no escribe nunca en stdout.
+  no escribe nunca en stdout. Stdio es local y de confianza: no exige
+  token (hereda los permisos del usuario del sistema); aun así, los scopes
+  de `TTRPG_MCP_SCOPES` se aplican igual vía `run_tool`.
+- T4: el transporte HTTP exige `TTRPG_MCP_TOKEN` (Bearer, fail closed sin
+  él) y deniega con 403 los `tools/call` sin scope suficiente. Cada tool
+  pasa por `run_tool` (mcp/audit.py): scope, auditoría con args redactados
+  e idempotencia para escrituras con clave.
 
 SDK verificado: ``mcp==1.30.0`` (``Requires-Python >=3.10``). En esta
 versión `FastMCP` **no** acepta un parámetro ``version=`` en el constructor
@@ -32,10 +38,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hmac
 import json
 import logging
 import os
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -74,31 +82,37 @@ except ImportError:
 from context_pack import get_context_pack_for_tool
 
 
-def _cargar_tools_read():
-    """Carga `tools_read.py` (vecino de este fichero) en ambos modos de import.
+def _cargar_vecino(nombre_archivo: str, nombre_privado: str):
+    """Carga un módulo vecino (`tools_read.py`, `audit.py`) en ambos modos.
 
     Como paquete (`mcp.server`) funciona el import relativo; cargado por el
     entrypoint como módulo suelto (sin paquete) o con el SDK ya en
     `sys.modules['mcp']`, se carga por ruta de fichero con nombre privado.
     """
-    try:
-        from . import tools_read
+    import importlib
+    import importlib.util
 
-        return tools_read
-    except ImportError:
-        import importlib.util
+    nombre_relativo = Path(nombre_archivo).stem
+    if __package__:
+        try:
+            modulo = importlib.import_module(f".{nombre_relativo}", __package__)
+            sys.modules.setdefault(nombre_privado, modulo)
+            return modulo
+        except ImportError:
+            pass
+    ruta = Path(__file__).resolve().parent / nombre_archivo
+    spec = importlib.util.spec_from_file_location(nombre_privado, ruta)
+    if spec is None or spec.loader is None:  # pragma: no cover - defensivo
+        raise ImportError(f"No se pudo cargar mcp/{nombre_archivo}") from None
+    modulo = importlib.util.module_from_spec(spec)
+    sys.modules[nombre_privado] = modulo
+    spec.loader.exec_module(modulo)
+    return modulo
 
-        ruta = Path(__file__).resolve().parent / "tools_read.py"
-        spec = importlib.util.spec_from_file_location("ttrpg_mcp_tools_read", ruta)
-        if spec is None or spec.loader is None:  # pragma: no cover - defensivo
-            raise ImportError("No se pudo cargar mcp/tools_read.py") from None
-        modulo = importlib.util.module_from_spec(spec)
-        sys.modules["ttrpg_mcp_tools_read"] = modulo
-        spec.loader.exec_module(modulo)
-        return modulo
 
-
-_tools_read = _cargar_tools_read()
+_tools_read = _cargar_vecino("tools_read.py", "ttrpg_mcp_tools_read")
+_audit = _cargar_vecino("audit.py", "ttrpg_mcp_audit")
+run_tool = _audit.run_tool
 ReadToolError = _tools_read.ReadToolError
 from db import DB_PATH, engine
 from models import Character, Npc, Scene
@@ -123,7 +137,9 @@ mcp = FastMCP(
         "health, get_context_pack (contexto por capas con presupuesto y "
         "citas) y listados/fichas de personajes, NPCs, escenas, reglas, "
         "sonidos, partidas, eventos y biblioteca. Resources ttrpg://… con "
-        "el mismo contenido en JSON. Sin tools de escritura."
+        "el mismo contenido en JSON. Por HTTP se requiere Bearer "
+        "(TTRPG_MCP_TOKEN) y scopes read/write según la tool. "
+        "Sin tools de escritura todavía."
     ),
     log_level="INFO",
 )
@@ -131,24 +147,31 @@ mcp = FastMCP(
 _ensure_db = _tools_read.ensure_db
 _llm = None
 
+# Scope exigido por tool (todas de lectura en T4; las de escritura de T5
+# se apuntan aquí con "write" y las administrativas con "admin"). Lo usan
+# tanto run_tool (stdio y HTTP) como el middleware Bearer del transporte
+# HTTP, que deniega con 403 los tools/call sin scope suficiente.
+TOOL_SCOPES: dict[str, str] = {
+    "health": "read",
+    "get_context_pack": "read",
+    "list_characters": "read",
+    "get_character": "read",
+    "list_npcs": "read",
+    "get_npc": "read",
+    "list_scenes": "read",
+    "get_scene": "read",
+    "get_active_scene": "read",
+    "get_rules": "read",
+    "list_sounds": "read",
+    "list_saves": "read",
+    "get_events": "read",
+    "search_library": "read",
+}
+
 
 def _envoltura_error(error: ReadToolError) -> str:
     return json.dumps(
         {"ok": False, "error": error.envelope()}, ensure_ascii=False)
-
-
-@contextlib.contextmanager
-def _errores_tool():
-    try:
-        yield
-    except ReadToolError as exc:
-        raise ToolError(_envoltura_error(exc)) from None
-    except ToolError:
-        raise
-    except Exception:  # noqa: BLE001 - sin trazas internas al cliente
-        logger.exception("Error inesperado en tool MCP")
-        raise ToolError(_envoltura_error(ReadToolError(
-            "unavailable", "El servidor no pudo completar la lectura"))) from None
 
 
 @contextlib.contextmanager
@@ -192,9 +215,7 @@ def _provider_activo() -> str:
         return "mock"
 
 
-@mcp.tool(annotations=_SOLO_LECTURA)
-def health() -> dict:
-    """Estado del servidor MCP y de la mesa: versión, SQLite, conteos y proveedor IA."""
+def _health_impl() -> dict:
     _ensure_db()
     with Session(engine) as session:
         conteos = {
@@ -215,6 +236,12 @@ def health() -> dict:
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
+def health() -> dict:
+    """Estado del servidor MCP y de la mesa: versión, SQLite, conteos y proveedor IA."""
+    return run_tool("health", {}, _health_impl, scope=TOOL_SCOPES["health"])
+
+
+@mcp.tool(annotations=_SOLO_LECTURA)
 def get_context_pack(audience: str = "dm", budget_tokens: int = 6000,
                      since: int | None = None,
                      scene_id: int | None = None) -> dict:
@@ -224,24 +251,27 @@ def get_context_pack(audience: str = "dm", budget_tokens: int = 6000,
     `since`: id de tirada/evento; solo se incluye lo posterior.
     `scene_id`: escena concreta; por defecto, la activa.
     """
-    _ensure_db()
-    return get_context_pack_for_tool(
-        audience=audience,
-        budget_tokens=budget_tokens,
-        since=since,
-        scene_id=scene_id,
+    return run_tool(
+        "get_context_pack",
+        {"audience": audience, "budget_tokens": budget_tokens,
+         "since": since, "scene_id": scene_id},
+        lambda: get_context_pack_for_tool(
+            audience=audience, budget_tokens=budget_tokens,
+            since=since, scene_id=scene_id),
+        scope=TOOL_SCOPES["get_context_pack"],
     )
 
 
 # ------------------------------------------------- tools de lectura (T3)
-# La lógica vive en tools_read.py; aquí solo se registra y se traduce el
-# error al mecanismo del SDK.
+# La lógica vive en tools_read.py; aquí se registra y cada llamada pasa por
+# run_tool (scope + auditoría + error normalizado, ver mcp/audit.py).
 
 @mcp.tool(annotations=_SOLO_LECTURA)
 def list_characters() -> dict:
     """Lista el elenco: id, nombre, kind, hp/hp_max y emoji de cada personaje/criatura."""
-    with _errores_tool():
-        return _tools_read.list_characters()
+    return run_tool("list_characters", {},
+                    lambda: _tools_read.list_characters(),
+                    scope=TOOL_SCOPES["list_characters"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
@@ -250,15 +280,18 @@ def get_character(character_id: int, audience: str = "dm") -> dict:
 
     Las notas del personaje solo se incluyen con audience="dm".
     """
-    with _errores_tool():
-        return _tools_read.get_character(character_id, audience=audience)
+    return run_tool(
+        "get_character",
+        {"character_id": character_id, "audience": audience},
+        lambda: _tools_read.get_character(character_id, audience=audience),
+        scope=TOOL_SCOPES["get_character"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
 def list_npcs() -> dict:
     """Lista los NPC: id, nombre, voz y tono."""
-    with _errores_tool():
-        return _tools_read.list_npcs()
+    return run_tool("list_npcs", {}, lambda: _tools_read.list_npcs(),
+                    scope=TOOL_SCOPES["list_npcs"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
@@ -267,50 +300,57 @@ def get_npc(npc_id: int, audience: str = "dm") -> dict:
 
     Las notas del NPC solo se incluyen con audience="dm".
     """
-    with _errores_tool():
-        return _tools_read.get_npc(npc_id, audience=audience)
+    return run_tool(
+        "get_npc", {"npc_id": npc_id, "audience": audience},
+        lambda: _tools_read.get_npc(npc_id, audience=audience),
+        scope=TOOL_SCOPES["get_npc"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
 def list_scenes() -> dict:
     """Lista las escenas: id, nombre, si está activa y su número de tokens."""
-    with _errores_tool():
-        return _tools_read.list_scenes()
+    return run_tool("list_scenes", {}, lambda: _tools_read.list_scenes(),
+                    scope=TOOL_SCOPES["list_scenes"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
 def get_scene(scene_id: int) -> dict:
     """Escena completa con sus tokens, presentación y playlist."""
-    with _errores_tool():
-        return _tools_read.get_scene(scene_id)
+    return run_tool(
+        "get_scene", {"scene_id": scene_id},
+        lambda: _tools_read.get_scene(scene_id),
+        scope=TOOL_SCOPES["get_scene"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
 def get_active_scene() -> dict | None:
     """La escena activa completa, o null si no hay ninguna activa."""
-    with _errores_tool():
-        return _tools_read.get_active_scene()
+    return run_tool("get_active_scene", {},
+                    lambda: _tools_read.get_active_scene(),
+                    scope=TOOL_SCOPES["get_active_scene"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
 def get_rules() -> dict:
     """Mezcla de reglas activa (mix_reglas) y ruleset activo de la mesa."""
-    with _errores_tool():
-        return _tools_read.get_rules()
+    return run_tool("get_rules", {}, lambda: _tools_read.get_rules(),
+                    scope=TOOL_SCOPES["get_rules"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
 def list_sounds(group: str | None = None) -> dict:
     """Sonidos disponibles agrupados por grupo; `group` filtra por nombre de grupo."""
-    with _errores_tool():
-        return _tools_read.list_sounds(group=group)
+    return run_tool(
+        "list_sounds", {"group": group},
+        lambda: _tools_read.list_sounds(group=group),
+        scope=TOOL_SCOPES["list_sounds"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
 def list_saves() -> dict:
     """Partidas guardadas: solo id, nombre y fecha (nunca el snapshot)."""
-    with _errores_tool():
-        return _tools_read.list_saves()
+    return run_tool("list_saves", {}, lambda: _tools_read.list_saves(),
+                    scope=TOOL_SCOPES["list_saves"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
@@ -320,9 +360,12 @@ def get_events(since_id: int = 0, limit: int = 50,
 
     Filtros opcionales por `modulo` y/o `tipo`. El límite se acota a 1..200.
     """
-    with _errores_tool():
-        return _tools_read.get_events(
-            since_id=since_id, limit=limit, modulo=modulo, tipo=tipo)
+    return run_tool(
+        "get_events",
+        {"since_id": since_id, "limit": limit, "modulo": modulo, "tipo": tipo},
+        lambda: _tools_read.get_events(
+            since_id=since_id, limit=limit, modulo=modulo, tipo=tipo),
+        scope=TOOL_SCOPES["get_events"])
 
 
 @mcp.tool(annotations=_SOLO_LECTURA)
@@ -332,8 +375,10 @@ def search_library(query: str, limit: int = 10) -> dict:
     Búsqueda por subcadena normalizada sobre el índice de cada ficha, sin
     ranking semántico (la propia respuesta incluye la nota de limitación).
     """
-    with _errores_tool():
-        return _tools_read.search_library(query=query, limit=limit)
+    return run_tool(
+        "search_library", {"query": query, "limit": limit},
+        lambda: _tools_read.search_library(query=query, limit=limit),
+        scope=TOOL_SCOPES["search_library"])
 
 
 # --------------------------------------------------------- resources (T3)
@@ -440,6 +485,153 @@ def safety_tools(lineas: str = "", velos: str = "") -> str:
         return _tools_read.build_safety_tools(lineas=lineas, velos=velos)
 
 
+# ------------------------------------------- auth HTTP y scopes (T4)
+# Transporte HTTP: middleware ASGI propio sobre la app streamable de
+# FastMCP. Bearer con comparación en tiempo constante; sin token en el
+# entorno el servidor ni se construye (fail closed, ver main). Además de
+# autenticar, inspecciona los `tools/call` JSON-RPC para denegar con 403
+# las tools cuyo scope no esté concedido por TTRPG_MCP_SCOPES (en stdio
+# esa misma comprobación la hace run_tool). El token nunca se loggea.
+
+_MAX_CUERPO_INSPECCION = 2_000_000
+
+
+async def _enviar_json(send, status: int, payload: dict,
+                       extra_headers: dict | None = None) -> None:
+    cuerpo = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = [(b"content-type", b"application/json"),
+               (b"content-length", str(len(cuerpo)).encode("ascii"))]
+    for clave, valor in (extra_headers or {}).items():
+        headers.append((clave.lower().encode("latin-1"),
+                        valor.encode("latin-1")))
+    await send({"type": "http.response.start", "status": status,
+                "headers": headers})
+    await send({"type": "http.response.body", "body": cuerpo})
+
+
+def _envoltura_http(code: str, message: str, details: dict | None = None) -> dict:
+    return {"ok": False,
+            "error": {"code": code, "message": message, "details": details or {}}}
+
+
+async def _leer_body(receive) -> bytes:
+    cuerpo = b""
+    while True:
+        mensaje = await receive()
+        if mensaje.get("type") != "http.request":
+            break
+        cuerpo += mensaje.get("body", b"") or b""
+        if not mensaje.get("more_body"):
+            break
+    return cuerpo
+
+
+def _receive_replay(cuerpo: bytes, receive):
+    entregado = False
+
+    async def receive_replay():
+        nonlocal entregado
+        if not entregado:
+            entregado = True
+            return {"type": "http.request", "body": cuerpo, "more_body": False}
+        return await receive()
+
+    return receive_replay
+
+
+class BearerScopesMiddleware:
+    """ASGI: Bearer obligatorio + scope por tool en los `tools/call`."""
+
+    def __init__(self, app, token: str):
+        self.app = app
+        self._token = token
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        cabeceras = {
+            k.lower(): v for k, v in scope.get("headers") or []
+        }
+        auth = cabeceras.get(b"authorization", b"").decode("latin-1")
+        presentado = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if not presentado or not hmac.compare_digest(presentado, self._token):
+            await _enviar_json(send, 401, _envoltura_http(
+                "unauthorized", "Token Bearer ausente o inválido"),
+                {"WWW-Authenticate": "Bearer"})
+            return
+
+        receive_delegado = receive
+        if scope.get("method") == "POST":
+            longitud = cabeceras.get(b"content-length", b"").decode("latin-1")
+            try:
+                tamano = int(longitud) if longitud.strip() else 0
+            except ValueError:
+                tamano = 0
+            if tamano <= _MAX_CUERPO_INSPECCION:
+                cuerpo = await _leer_body(receive)
+                requerido = self._scope_de_llamada(cuerpo)
+                if requerido is not None and not _audit.tiene_scope(
+                        _audit.configured_scopes(), requerido):
+                    await _enviar_json(send, 403, _envoltura_http(
+                        "forbidden",
+                        f"Scope insuficiente: se requiere '{requerido}'",
+                        {"required_scope": requerido,
+                         "configured_scopes": sorted(_audit.configured_scopes()),
+                         "http_status": 403}))
+                    return
+                receive_delegado = _receive_replay(cuerpo, receive)
+
+        request_id = cabeceras.get(
+            b"x-request-id", b"").decode("latin-1").strip() or uuid.uuid4().hex
+        cliente_host = scope.get("client") or ("", 0)
+        cliente = cabeceras.get(
+            b"user-agent", b"").decode("latin-1").strip()[:120] \
+            or f"{cliente_host[0]}:{cliente_host[1]}"
+        tokens_ctx = _audit.fijar_contexto(request_id, cliente)
+        try:
+            await self.app(scope, receive_delegado, send)
+        finally:
+            _audit.limpiar_contexto(tokens_ctx)
+
+    @staticmethod
+    def _scope_de_llamada(cuerpo: bytes) -> str | None:
+        """Scope exigido si el cuerpo es un tools/call; None en otro caso."""
+        if not cuerpo:
+            return None
+        try:
+            peticion = json.loads(cuerpo.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+        if not isinstance(peticion, dict) or peticion.get("method") != "tools/call":
+            return None
+        params = peticion.get("params") or {}
+        nombre = params.get("name") if isinstance(params, dict) else None
+        return TOOL_SCOPES.get(str(nombre or ""), "read")
+
+
+_app_http_cache = None
+
+
+def build_http_app():
+    """App HTTP (una sola por proceso: el session manager es run-once).
+
+    Exige `TTRPG_MCP_TOKEN` en el entorno; sin él levanta `ValueError`
+    (fail closed) en vez de servir abierto.
+    """
+    global _app_http_cache
+    if _app_http_cache is not None:
+        return _app_http_cache
+    token = (os.environ.get("TTRPG_MCP_TOKEN") or "").strip()
+    if not token:
+        raise ValueError(
+            "TTRPG_MCP_TOKEN es obligatorio para el transporte HTTP")
+    _app_http_cache = BearerScopesMiddleware(
+        mcp.streamable_http_app(), token)
+    return _app_http_cache
+
+
 def _configurar_logging() -> None:
     nivel = os.environ.get("TTRPG_MCP_LOG_LEVEL", "INFO").upper()
     logging.basicConfig(
@@ -469,9 +661,23 @@ def main(argv: list[str] | None = None) -> None:
             "--host debe ser loopback (127.0.0.1, localhost o ::1): "
             "el transporte HTTP va sin autenticación todavía")
 
+    if args.http and not (os.environ.get("TTRPG_MCP_TOKEN") or "").strip():
+        # Fail closed: sin token el HTTP no arranca abierto jamás.
+        parser.error(
+            "TTRPG_MCP_TOKEN es obligatorio para --http: define un token "
+            "Bearer (TTRPG_MCP_SCOPES por defecto: read,write)")
+
     _configurar_logging()
     _ensure_db()
     logger.info("Base de datos lista: %s", DB_PATH)
+
+    try:
+        borradas = _audit.purge_expired_idempotency_keys()
+        if borradas:
+            logger.info("Claves de idempotencia caducadas purgadas: %s", borradas)
+    except Exception:  # noqa: BLE001 - la purga nunca impide arrancar
+        logger.warning("No se pudieron purgar las claves de idempotencia",
+                       exc_info=True)
 
     if os.environ.get("TTRPG_MCP_SEED") == "1":
         from seeds import seed_all
@@ -481,11 +687,17 @@ def main(argv: list[str] | None = None) -> None:
         logger.info("Sembrado ejecutado (TTRPG_MCP_SEED=1)")
 
     if args.http:
+        import uvicorn
+
         mcp.settings.host = args.host
         mcp.settings.port = args.port
-        logger.info("MCP por HTTP streamable en http://%s:%s/mcp (sin auth)",
-                    args.host, args.port)
-        mcp.run(transport="streamable-http")
+        logger.info(
+            "MCP por HTTP streamable en http://%s:%s/mcp "
+            "(Bearer requerido, scopes=%s)",
+            args.host, args.port,
+            ",".join(sorted(_audit.configured_scopes())))
+        uvicorn.run(build_http_app(), host=args.host, port=args.port,
+                    log_level="info")
     else:
         logger.info("MCP por stdio (stdout reservado a JSON-RPC)")
         mcp.run(transport="stdio")
@@ -493,6 +705,7 @@ def main(argv: list[str] | None = None) -> None:
 
 __all__ = [
     "VERSION", "mcp", "health", "get_context_pack", "main",
+    "TOOL_SCOPES", "build_http_app", "run_tool",
     "list_characters", "get_character", "list_npcs", "get_npc",
     "list_scenes", "get_scene", "get_active_scene", "get_rules",
     "list_sounds", "list_saves", "get_events", "search_library",

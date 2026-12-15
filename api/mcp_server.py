@@ -68,6 +68,9 @@ get_context_pack = _impl.get_context_pack
 # Tools/resources/prompts de T3 registrados en server.py; la lógica plana
 # vive en el módulo tools_read (accesible para tests como `mcp_server.tools_read`).
 tools_read = _impl._tools_read
+audit = _impl._audit
+run_tool = _impl.run_tool
+build_http_app = _impl.build_http_app
 for _nombre in (
     "list_characters", "get_character", "list_npcs", "get_npc",
     "list_scenes", "get_scene", "get_active_scene", "get_rules",

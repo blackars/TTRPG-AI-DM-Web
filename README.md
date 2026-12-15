@@ -89,9 +89,9 @@ OPENAI_API_KEY=
 
 Cadena por defecto: `glm` (si hay `ZAI_KEY`) → `local` (Ollama) → `openai` (si hay clave) → `mock`. Si un proveedor falla o no está configurado, se salta sin bloquear la mesa.
 
-## Servidor MCP (T2)
+## Servidor MCP (T2–T4)
 
-Servidor MCP real (SDK oficial `mcp==1.30.0`, verificado contra la API instalada: `FastMCP`, `mcp.run(transport=…)`, `streamable_http_app`) con dos tools de **solo lectura** (`readOnlyHint=True`):
+Servidor MCP real (SDK oficial `mcp==1.30.0`, verificado contra la API instalada: `FastMCP`, `mcp.run(transport=…)`, `streamable_http_app`) con tools de **solo lectura** (`readOnlyHint=True`, toda llamada pasa por el wrapper con scopes/auditoria de T4):
 
 | Tool | Qué hace |
 | --- | --- |
@@ -131,15 +131,20 @@ Ejemplo de configuración para un cliente MCP (Claude Desktop, Cursor…); ajust
 
 Smoke manual sin cliente gráfico: `tests/test_mcp_server.py` levanta el servidor real por subprocess y hace `initialize` + `tools/list` + `tools/call` con un cliente del SDK (`cd api; .\.venv\Scripts\python -m pytest tests/test_mcp_server.py -q`). También puedes abrir el Inspector: `npx @modelcontextprotocol/inspector <python> api\mcp_server.py`.
 
-### HTTP opcional (solo loopback)
+### HTTP opcional (solo loopback, con Bearer)
 
 ```powershell
+$env:TTRPG_MCP_TOKEN = "un-token-largo-y-privado"
 python api\mcp_server.py --http --host 127.0.0.1 --port 8101
-# endpoint MCP streamable: http://127.0.0.1:8101/mcp
+# endpoint MCP streamable: http://127.0.0.1:8101/mcp  (cabecera Authorization: Bearer <token>)
 ```
 
-- Corre como **proceso separado** (`mcp.run(transport="streamable-http")`), no montado en el lifespan de la API FastAPI del puerto 8100.
-- **Sin autenticación todavía**: solo se acepta host loopback (`127.0.0.1`, `localhost`, `::1`); `--host 0.0.0.0` se rechaza con error. No exponerlo fuera de la máquina.
+- Corre como **proceso separado** (uvicorn sobre `mcp.streamable_http_app()` con middleware propio), no montado en el lifespan de la API FastAPI del puerto 8100.
+- **Fail closed (T4)**: si `TTRPG_MCP_TOKEN` no está definida, el servidor HTTP **no arranca**. Con token, el middleware exige `Authorization: Bearer …` comparado en tiempo constante (`hmac.compare_digest`); sin él o con uno inválido responde `401` con `WWW-Authenticate: Bearer`. El token nunca se loggea ni se guarda en la DB. Por stdio no se exige token: es transporte local y hereda los permisos del usuario.
+- Solo se acepta host loopback (`127.0.0.1`, `localhost`, `::1`); `--host 0.0.0.0` se rechaza con error. No exponerlo fuera de la máquina (bearer compartido, sin OAuth 2.1 todavía).
+- **Scopes** (`TTRPG_MCP_SCOPES`, defecto `read,write`): jerarquía acumulativa `admin ⊃ write ⊃ read`. Lectura exige `read`, escritura `write`, administración `admin`. En HTTP, un `tools/call` sin scope suficiente recibe `403`; en stdio la misma denegación llega como error de tool `forbidden`. Las tools de lectura no se bloquean por falta de `write`.
+- **Auditoría**: cada tool call queda en la tabla `mcp_audit` (tool, args redactados —`token`/`password`/`secret`/`authorization`/`MINIBASE_TOKEN` → `***`—, status, duración, cliente, request_id, error), en éxito y en error; si la auditoría falla, la tool sigue funcionando.
+- **Idempotencia** (para las escrituras de T5): el wrapper `run_tool` acepta `idempotency_key`; si la clave ya se usó para la misma tool devuelve el resultado guardado sin reejecutar (TTL 24 h, purga al arrancar). Sin clave, la operación se ejecuta siempre. `X-Request-Id` del cliente HTTP se propaga a la auditoría.
 
 ### Base de datos y troubleshooting
 
@@ -222,7 +227,7 @@ cd web
 npm run build
 ```
 
-Resultado actual: **56 tests backend en verde** (contrato HTTP, context pack y servidor MCP: tools, resources y prompts) y build de Next.js sin errores.
+Resultado actual: **73 tests backend en verde** (contrato HTTP, context pack y servidor MCP: tools, resources, prompts, auth, auditoría e idempotencia) y build de Next.js sin errores.
 
 ## Estructura
 

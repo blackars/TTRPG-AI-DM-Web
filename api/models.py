@@ -191,3 +191,31 @@ class MiniLink(SQLModel, table=True):
     nombre: str = ""
     payload_json: str = Field(default="{}", sa_column=Column(Text))
     ts: str = Field(default_factory=ahora)
+
+
+class McpAudit(SQLModel, table=True):
+    """Auditoría de cada tool call del MCP (T4): args redactados, sin secretos."""
+
+    __tablename__ = "mcp_audit"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    ts: str = Field(default_factory=ahora, index=True)
+    tool: str = Field(index=True)
+    args_json: str = Field(default="{}", sa_column=Column(Text))
+    status: str = ""  # ok | error
+    duration_ms: int = 0
+    client: str = ""
+    request_id: str = Field(default="", index=True)
+    error: str = Field(default="", sa_column=Column(Text))
+
+
+class McpIdempotency(SQLModel, table=True):
+    """Resultado guardado por clave de idempotencia (TTL 24 h, ver mcp/audit.py)."""
+
+    __tablename__ = "mcp_idempotency"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    key: str = Field(index=True, unique=True)
+    tool: str = Field(index=True)
+    result_json: str = Field(default="null", sa_column=Column(Text))
+    created_at: str = Field(default_factory=ahora, index=True)
