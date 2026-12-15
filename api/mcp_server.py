@@ -65,6 +65,17 @@ mcp = _impl.mcp
 health = _impl.health
 get_context_pack = _impl.get_context_pack
 
+# Tools/resources/prompts de T3 registrados en server.py; la lógica plana
+# vive en el módulo tools_read (accesible para tests como `mcp_server.tools_read`).
+tools_read = _impl._tools_read
+for _nombre in (
+    "list_characters", "get_character", "list_npcs", "get_npc",
+    "list_scenes", "get_scene", "get_active_scene", "get_rules",
+    "list_sounds", "list_saves", "get_events", "search_library",
+    "dm_system", "session_recap", "npc_voice", "scene_brief", "safety_tools",
+):
+    globals()[_nombre] = getattr(_impl, _nombre)
+
 
 def main(argv: list[str] | None = None) -> None:
     _impl.main(argv)

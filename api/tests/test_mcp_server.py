@@ -70,7 +70,8 @@ def test_get_context_pack_directo(client):
 def test_tools_registradas_solo_lectura():
     herramientas = asyncio.run(mcp_server.mcp.list_tools())
     por_nombre = {t.name: t for t in herramientas}
-    assert set(por_nombre) == {"health", "get_context_pack"}
+    # T2 fijó health/get_context_pack; T3 añade las de lectura, todas readOnly.
+    assert {"health", "get_context_pack"} <= set(por_nombre)
     for herramienta in por_nombre.values():
         assert herramienta.annotations is not None
         assert herramienta.annotations.readOnlyHint is True
@@ -106,7 +107,7 @@ def test_stdio_lista_y_llama_tools(client):
     async def guion(sesion):
         listado = await sesion.list_tools()
         nombres = {t.name for t in listado.tools}
-        assert nombres == {"health", "get_context_pack"}
+        assert {"health", "get_context_pack"} <= nombres
         salud = _datos_resultado(await sesion.call_tool("health", {}))
         pack = _datos_resultado(await sesion.call_tool(
             "get_context_pack", {"audience": "dm", "budget_tokens": 1000}))

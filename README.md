@@ -97,6 +97,13 @@ Servidor MCP real (SDK oficial `mcp==1.30.0`, verificado contra la API instalada
 | --- | --- |
 | `health` | `ok`, versión de la app, ruta de la SQLite (`db`), conteos `counts {scenes, characters, npcs}` y proveedor IA activo |
 | `get_context_pack(audience, budget_tokens, since, scene_id)` | El context pack por capas de T1 (`get_context_pack_for_tool`), con presupuesto de tokens respetado |
+| `list_characters` / `get_character` · `list_npcs` / `get_npc(audience)` | Elenco y NPCs; ficha con inventario y frases; notas solo con `audience="dm"` |
+| `list_scenes` / `get_scene` / `get_active_scene` · `get_rules` | Escenas con tokens, escena activa y mezcla/reglas activas |
+| `list_sounds(group)` · `list_saves` | Sonidos por grupo; partidas guardadas sin snapshot |
+| `get_events(since_id, limit, modulo, tipo)` | Eventos del bus (SQL con límite 1..200), más recientes primero |
+| `search_library(query, limit)` | Busca fichas reales por subcadena normalizada sobre el índice de la ficha (sin ranking semántico; la respuesta incluye la nota de limitación) |
+
+Además (T3): **resources** JSON `ttrpg://context/current`, `scenes/active`, `scenes/{id}`, `characters/{id}`, `npcs/{id}`, `events/recent`, `saves/{id}` (resumen) y `library/{ficha_id}` — siempre sin notas, porque un resource no lleva audiencia privilegiada — y **prompts** `dm_system` (con el context pack incrustado según audiencia/presupuesto), `session_recap`, `npc_voice`, `scene_brief` y `safety_tools` (editables). Los errores esperados llegan como `ToolError`/`ResourceError` del SDK con envoltura `{"ok": false, "error": {"code": "not_found|invalid_input|forbidden|unavailable", "message": "…", "details": {...}}}` en español y sin trazas.
 
 ### Arranque stdio (defecto)
 
@@ -215,7 +222,7 @@ cd web
 npm run build
 ```
 
-Resultado actual: **36 tests backend en verde** (contrato HTTP, context pack y servidor MCP por stdio) y build de Next.js sin errores.
+Resultado actual: **56 tests backend en verde** (contrato HTTP, context pack y servidor MCP: tools, resources y prompts) y build de Next.js sin errores.
 
 ## Estructura
 
