@@ -6,3 +6,9 @@ python-multipart==0.0.20
 pypdf==6.14.2
 pytest==8.3.4
 httpx==0.28.1
+# SDK oficial de MCP (servidor FastMCP). Pin en la línea 1.x: la 2.x renombra
+# FastMCP a MCPServer y pide un Starlette incompatible con fastapi==0.115.6.
+# 1.30.0 exige Python >=3.10. sse-starlette va pinneado por lo mismo (la 3.x
+# pide starlette>=0.49; la 1.8.2 convive con el starlette 0.41 de FastAPI).
+mcp==1.30.0
+sse-starlette==1.8.2

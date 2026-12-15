@@ -89,6 +89,58 @@ OPENAI_API_KEY=
 
 Cadena por defecto: `glm` (si hay `ZAI_KEY`) → `local` (Ollama) → `openai` (si hay clave) → `mock`. Si un proveedor falla o no está configurado, se salta sin bloquear la mesa.
 
+## Servidor MCP (T2)
+
+Servidor MCP real (SDK oficial `mcp==1.30.0`, verificado contra la API instalada: `FastMCP`, `mcp.run(transport=…)`, `streamable_http_app`) con dos tools de **solo lectura** (`readOnlyHint=True`):
+
+| Tool | Qué hace |
+| --- | --- |
+| `health` | `ok`, versión de la app, ruta de la SQLite (`db`), conteos `counts {scenes, characters, npcs}` y proveedor IA activo |
+| `get_context_pack(audience, budget_tokens, since, scene_id)` | El context pack por capas de T1 (`get_context_pack_for_tool`), con presupuesto de tokens respetado |
+
+### Arranque stdio (defecto)
+
+```powershell
+# Desde la raíz del repo o desde api/
+python api\mcp_server.py
+cd api; .\.venv\Scripts\python mcp_server.py
+```
+
+> **Stdout contaminado = protocolo roto.** En stdio, stdout es el canal JSON-RPC (initialize, tools/list…): cualquier línea extra en stdout hace fallar el handshake del cliente. Por eso el servidor manda **todos** sus logs a stderr (`logging` con `StreamHandler(sys.stderr)`) y no usa `print()` en `api/mcp/`. Si un cliente no conecta, lo primero es comprobar que nada escribe en stdout al importar el servidor.
+
+Ejemplo de configuración para un cliente MCP (Claude Desktop, Cursor…); ajusta las rutas absolutas:
+
+```json
+{
+  "mcpServers": {
+    "ttrpg-assistant": {
+      "command": "C:\\Users\\OSCAR\\Desktop\\G I T H U B R E P O S\\TTRPG-Assistant\\api\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\Users\\OSCAR\\Desktop\\G I T H U B R E P O S\\TTRPG-Assistant\\api\\mcp_server.py"],
+      "env": { "TTRPG_DB": "C:\\Users\\OSCAR\\Desktop\\G I T H U B R E P O S\\TTRPG-Assistant\\api\\data\\assistant.db" }
+    }
+  }
+}
+```
+
+Smoke manual sin cliente gráfico: `tests/test_mcp_server.py` levanta el servidor real por subprocess y hace `initialize` + `tools/list` + `tools/call` con un cliente del SDK (`cd api; .\.venv\Scripts\python -m pytest tests/test_mcp_server.py -q`). También puedes abrir el Inspector: `npx @modelcontextprotocol/inspector <python> api\mcp_server.py`.
+
+### HTTP opcional (solo loopback)
+
+```powershell
+python api\mcp_server.py --http --host 127.0.0.1 --port 8101
+# endpoint MCP streamable: http://127.0.0.1:8101/mcp
+```
+
+- Corre como **proceso separado** (`mcp.run(transport="streamable-http")`), no montado en el lifespan de la API FastAPI del puerto 8100.
+- **Sin autenticación todavía**: solo se acepta host loopback (`127.0.0.1`, `localhost`, `::1`); `--host 0.0.0.0` se rechaza con error. No exponerlo fuera de la máquina.
+
+### Base de datos y troubleshooting
+
+- Al arrancar llama a `init_db()` y respeta `TTRPG_DB`. **No siembra por defecto**; solo con `TTRPG_MCP_SEED=1` ejecuta `seed_all` (útil en una SQLite vacía). Normalmente la API (8100) ya habrá creado/sembrado la DB compartida.
+- `api/mcp/` colisiona en nombre con el paquete del SDK `mcp`: el entrypoint `api/mcp_server.py` precarga el SDK antes de cargar `api/mcp/server.py` por ruta. Importa las funciones desde el entrypoint (`import mcp_server`), no asumas que `import mcp` es nuestro paquete.
+- El pin es `mcp==1.30.0` (Python ≥3.10): la línea 2.x renombra `FastMCP` a `MCPServer` y pide un Starlette incompatible con `fastapi==0.115.6` (por eso también `sse-starlette==1.8.2`). En 1.30.0 el constructor de `FastMCP` no acepta `version=`; la versión de la app la expone la tool `health`.
+- Si el cliente se queda esperando: revisa stderr del proceso (ahí van los logs `INFO ttrpg_mcp: …`), que el `command` apunte al venv con las dependencias instaladas (`pip install -r api/requirements.txt`) y que el puerto 8101 esté libre en modo HTTP.
+
 ## Dados
 
 - El resultado siempre lo decide el servidor (`api/rules/dice.py`, portado del motor JEV).
@@ -163,7 +215,7 @@ cd web
 npm run build
 ```
 
-Resultado actual: **21 tests backend en verde** y build de Next.js sin errores.
+Resultado actual: **36 tests backend en verde** (contrato HTTP, context pack y servidor MCP por stdio) y build de Next.js sin errores.
 
 ## Estructura
 
@@ -175,6 +227,9 @@ TTRPG-Assistant/
 │  ├─ rules/               Motor de dados y núcleos d20/Mythic/spawn
 │  ├─ tests/               pytest del contrato HTTP
 │  ├─ context.py           Contexto agregado para la IA
+│  ├─ context_pack.py      Context pack por capas con presupuesto (T1)
+│  ├─ mcp/                 Servidor MCP: server.py + tools (T2)
+│  ├─ mcp_server.py        Entrypoint MCP (stdio / HTTP loopback)
 │  ├─ seeds.py             Datos demo idempotentes
 │  └─ main.py              FastAPI, CORS, estáticos y lifespan
 ├─ web/

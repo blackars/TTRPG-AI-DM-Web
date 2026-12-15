@@ -1,0 +1,74 @@
+"""Entrypoint del servidor MCP de TTRPG-Assistant.
+
+Uso:
+
+    python api/mcp_server.py                 # stdio (defecto)
+    cd api && python mcp_server.py           # ídem
+    python api/mcp_server.py --http          # HTTP streamable, loopback:8101
+
+Por qué este rodeo de imports: nuestro paquete `api/mcp/` colisiona en
+nombre con el SDK `mcp`. Si `api/` encabeza `sys.path` (el directorio del
+script va primero), `from mcp.server.fastmcp import FastMCP` importaría
+nuestro paquete en vez del SDK. Por eso aquí, y solo aquí:
+
+1. Se retira temporalmente `api/` de `sys.path` y se precarga el SDK
+   (`mcp.server.fastmcp`), que queda en `sys.modules`.
+2. Se restaura `sys.path` y se carga `api/mcp/server.py` por ruta de
+   fichero con un nombre privado; dentro, sus imports del SDK ya resuelven
+   contra `sys.modules` y los imports locales (`context_pack`, `db`)
+   contra `api/`.
+
+Los tests importan las funciones desde este módulo (`import mcp_server`),
+que reexporta `health`, `get_context_pack`, `mcp` y `main`.
+
+stdout es el canal JSON-RPC en modo stdio: este fichero no escribe en
+stdout; los logs van a stderr (configurados en `mcp/server.py:main`).
+"""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+API_DIR = Path(__file__).resolve().parent
+
+
+def _cargar_modulo_servidor():
+    def _es_api_dir(entrada: str) -> bool:
+        try:
+            return Path(entrada or ".").resolve() == API_DIR
+        except OSError:
+            return False
+
+    ruta_guardada = list(sys.path)
+    sys.path[:] = [e for e in ruta_guardada if not _es_api_dir(e)]
+    try:
+        import mcp.server.fastmcp  # noqa: F401  (precarga del SDK)
+    finally:
+        sys.path[:] = ruta_guardada
+
+    nombre = "ttrpg_mcp_server_impl"
+    spec = importlib.util.spec_from_file_location(
+        nombre, API_DIR / "mcp" / "server.py")
+    if spec is None or spec.loader is None:  # pragma: no cover - defensivo
+        raise ImportError("No se pudo cargar api/mcp/server.py")
+    modulo = importlib.util.module_from_spec(spec)
+    sys.modules[nombre] = modulo
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+_impl = _cargar_modulo_servidor()
+
+VERSION = _impl.VERSION
+mcp = _impl.mcp
+health = _impl.health
+get_context_pack = _impl.get_context_pack
+
+
+def main(argv: list[str] | None = None) -> None:
+    _impl.main(argv)
+
+
+if __name__ == "__main__":
+    main()
