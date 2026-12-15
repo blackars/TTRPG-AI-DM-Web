@@ -15,6 +15,7 @@ from modules import (
     assistant, biblioteca, characters, core, dice, inventory, minibase, npcs, rules,
     saves, scenes, sounds,
 )
+from context_pack import router as context_pack_router
 from seeds import ensure_library_screen, seed_all
 
 VERSION = "1.0.0"
@@ -78,6 +79,7 @@ app.include_router(sounds.router)
 app.include_router(npcs.router)
 app.include_router(minibase.router)
 app.include_router(biblioteca.router)
+app.include_router(context_pack_router)
 
 app.mount("/sounds", StaticFiles(directory=str(SOUNDS_DIR)), name="sounds")
 app.mount("/tokens", StaticFiles(directory=str(TOKENS_DIR)), name="tokens")
